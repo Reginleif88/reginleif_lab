@@ -68,6 +68,9 @@ You'll need separate KMS host keys for each product family:
 > [!IMPORTANT]
 > CSVLK keys are different from retail or MAK keys. They can only be installed on a KMS host and enable that host to activate volume-licensed clients. Never install a CSVLK on a client machine.
 
+> [!WARNING]
+> **Never Mix These Up:** CSVLK goes ONLY on the KMS host - it enables the server to activate clients. GVLK goes on clients - it tells them to seek KMS activation. Installing a CSVLK on a regular client permanently breaks its activation.
+
 ---
 
 ## 3. Configure Windows Firewall
@@ -194,6 +197,9 @@ Get-ADObject -Filter 'objectClass -eq "msSPP-ActivationObject"' `
 > [!TIP]
 > Unlike KMS, ADBA has **no activation threshold**. A single domain-joined computer can be activated immediately. There's also **no renewal period** - activation persists as long as the computer remains domain-joined.
 
+> [!NOTE]
+> **Why Both ADBA and KMS?** ADBA activates instantly with no threshold (KMS needs 5 servers or 25 clients minimum). ADBA never expires while domain-joined. But ADBA only works for domain members - workgroup machines, DMZ servers, and Office need KMS as fallback.
+
 ---
 
 ## 6. Configure KMS Host Keys
@@ -213,6 +219,9 @@ slmgr /ato
 # Verify KMS host status
 slmgr /dlv
 ```
+
+> [!TIP]
+> **What "Online Activation" Means:** The KMS host contacts Microsoft to verify your volume license. After initial activation, it can remain offline and still activate clients on your network. If internet isn't available during setup, use phone activation (`slmgr /atp`).
 
 > [!NOTE]
 > Replace `<YOUR-WINDOWS-SERVER-CSVLK>` with your actual CSVLK from VLSC. The key format is `XXXXX-XXXXX-XXXXX-XXXXX-XXXXX`.
@@ -270,6 +279,9 @@ Start-Process "C:\Temp\Office2024VolumeLicensePack_x64.exe" -Wait
 
 > [!IMPORTANT]
 > The Volume License Pack **does not install Office applications**. It only adds licensing components to enable the KMS host to activate Office clients. You can install multiple packs if you need to support different Office versions.
+
+> [!TIP]
+> **Why a Separate Pack?** Windows only knows Windows licensing. The Volume License Pack adds Office-specific licensing components - think of it as a plugin. Each Office version (2021, 2024) needs its own Pack. The Pack doesn't install Office, just the licensing infrastructure.
 
 #### Step 2: Install Office CSVLK
 
@@ -386,6 +398,9 @@ cscript ospp.vbs /dstatus
 
 KMS clients automatically look for a DNS SRV record to find the KMS host. Creating this record enables automatic activation without manual configuration on each client.
 
+> [!NOTE]
+> **Auto-Discovery Benefit:** Without the `_vlmcs._tcp` SRV record, every client needs manual configuration (`slmgr /skms`). With it, clients query DNS and automatically find the KMS host. This scales activation to hundreds of machines without touching each one.
+
 > **Port 1688** is the well-known port for KMS (Key Management Service). When a Windows client with a GVLK attempts activation, it connects to TCP port 1688 on the KMS host. The `_vlmcs._tcp` SRV record tells clients where to find this service (VLMCS = Volume License Management Client Service).
 
 ### A. Create SRV Record
@@ -463,6 +478,9 @@ If you've implemented VLAN segmentation (Project 11) with restrictive firewall r
 ## 9. Convert Evaluation Editions to Volume
 
 If your Windows Server VMs were installed using evaluation media, you must convert them to volume-licensed editions before KMS activation will work. Evaluation editions cannot be activated via KMS.
+
+> [!TIP]
+> **Why Evaluation Rejects KMS:** Microsoft intentionally blocks KMS on evaluation editions to prevent "accidental" production use. The edition conversion is permanent and requires reboot - test in a VM first.
 
 ### A. Check Current Edition
 

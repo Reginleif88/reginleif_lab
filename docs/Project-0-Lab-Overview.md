@@ -250,12 +250,22 @@ Network    S2S VPN  Hardening
 |------|----------|-------------|
 | **Minimal Lab** | P1, P2, P3 | Single-site AD with firewall |
 | **Full Multi-Site** | P1-P9 | Complete two-site infrastructure with VPN |
-| **Complete Enterprise** | P1-P15 | All services including PKI and deployment |
+| **Complete Enterprise** | P1-P18 | All services including PKI, deployment, and operations |
 | **PKI Focus** | P1-P3, P11, P13 | Certificate infrastructure path |
 | **Deployment Focus** | P1-P3, P11, P15 | OS deployment infrastructure |
 
 > [!TIP]
 > Projects are designed to be completed in order. Each builds on previous configurations and knowledge.
+
+> [!NOTE]
+> **Why VLANs and Firewall Hardening Come Later**
+>
+> This lab follows a deliberate "Build → Understand → Secure" progression:
+> - **P1-P10:** Flat network with permissive firewall rules lets you focus on getting services working without debugging firewall issues
+> - **P11:** VLAN segmentation teaches IP migration and what breaks when addressing changes
+> - **P18:** Firewall hardening becomes an active learning exercise, by now you *know* what traffic flows exist rather than guessing
+>
+> This mirrors how many real enterprise networks evolved (legacy flat networks gradually segmented) and teaches you to identify exactly which ports each service needs before restricting them.
 
 ---
 

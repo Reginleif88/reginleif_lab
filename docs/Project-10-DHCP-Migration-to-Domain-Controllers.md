@@ -138,6 +138,9 @@ From **P-WIN-SRV1**:
 > [!NOTE]
 > Lease duration is set to 8 hours, suitable for a lab environment.
 
+> [!TIP]
+> **Why 8 hours?** Balances quick IP recovery (misconfigured statics don't block addresses forever) with minimal renewal traffic. Production networks typically use 3-7 days for stable environments, 4-8 hours for mobile/VDI where devices come and go frequently.
+
 ---
 
 ## 3. Configure Branch Scope (DC2) - PowerShell Method
@@ -219,6 +222,9 @@ Set-DhcpServerv4DnsSetting -ComputerName localhost `
 > [!NOTE]
 > `UpdateDnsRRForOlderClients` allows DHCP to register records for non-Windows clients.
 
+> [!TIP]
+> **Why "older clients"?** Non-Windows devices (Linux, macOS, printers, IoT) can't update their own DNS records - they don't speak Windows DDNS protocol. This flag tells DHCP to register DNS on their behalf, making them resolvable by hostname.
+
 ### Enable Conflict Detection (Optional)
 
 Configure DHCP to check for IP conflicts before assigning addresses. This prevents duplicate IP assignment if a static IP is accidentally configured within the DHCP range.
@@ -241,6 +247,9 @@ Set-DhcpServerSetting -ComputerName localhost -ConflictDetectionAttempts 2
 
 > [!NOTE]
 > Conflict detection adds ~2 seconds to lease acquisition (time for ping attempts). For lab environments with few static IPs, this minor delay provides worthwhile protection against misconfigurations.
+
+> [!TIP]
+> **The 2-Second Cost:** DHCP pings the proposed IP twice before assigning. This catches misconfigured static IPs within your DHCP range. The delay is negligible for labs but noticeable when provisioning hundreds of devices simultaneously.
 
 > [!NOTE]
 > **After implementing VLAN segmentation (Project 11)**, DHCP clients on different VLANs than the DHCP server will require DHCP relay configuration. See **Project 11** for DHCP relay setup on OPNsense.
