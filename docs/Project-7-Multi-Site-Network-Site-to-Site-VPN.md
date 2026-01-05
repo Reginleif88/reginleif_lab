@@ -24,6 +24,7 @@ For educational context about VPNs, WireGuard, NAT traversal, and cryptokey rout
 > - HQ gateway moves from `172.16.0.1` to VLAN-specific addresses (e.g., `172.16.5.1`)
 > - Branch gateway moves from `172.17.0.1` to VLAN-specific addresses (e.g., `172.17.5.1`)
 > - The `Trusted_Lab_Networks` alias is updated to include all VLAN subnets
+> - Hardened firewall rules are configured in Project 18
 
 ## 1. Architecture Design
 

@@ -2,7 +2,7 @@
 title: "Project 14: RADIUS/NPS Authentication"
 tags: [radius, nps, opnsense, authentication, active-directory, aaa, network-security]
 sites: [hq]
-status: planned
+status: completed
 ---
 
 ## Goal
@@ -12,6 +12,9 @@ Deploy a dedicated NPS (Network Policy Server) for centralized RADIUS authentica
 - **P-WIN-SRV4 (172.16.20.14)**: Dedicated RADIUS server integrated with Active Directory
 - **OPNsense Integration**: Enable AD-based authentication for firewall administration at both sites
 - **Centralized Audit Trail**: Track all administrative access through RADIUS accounting
+
+> [!NOTE]
+> **Why RADIUS?** OPNsense has built-in RADIUS support - no agent installation needed. LDAP would require the firewall to bind directly to AD. Kerberos needs domain membership. TACACS+ is more granular but overkill for this use case. RADIUS is the standard for network device authentication.
 
 ---
 
@@ -172,6 +175,9 @@ netsh ras show registeredserver
 > [!NOTE]
 > Registering NPS adds the computer account to the **RAS and IAS Servers** security group in AD. This group has permission to read remote access properties of user accounts.
 
+> [!TIP]
+> **Why Registration?** This adds NPS to the "RAS and IAS Servers" security group, granting permission to read user dial-in properties and group memberships. Normal service accounts can't read these sensitive attributes - it's a delegation model.
+
 ---
 
 ## 5. Configure Windows Firewall
@@ -264,6 +270,9 @@ nps.msc
 
 > [!IMPORTANT]
 > **Save the shared secret securely!** You'll need to enter the same secret in OPNsense. Use a password manager or secure note. Example format: `Rad!us$ecret#HQ2024!` (but generate your own unique secret).
+
+> [!TIP]
+> **Why 20+ Characters?** RADIUS uses MD5 (weak by modern standards) to encrypt passwords in transit. Long shared secrets compensate for MD5's weakness through entropy. This is about the protocol's encryption, not password complexity rules.
 
 ### C. Add OPNsenseBranch as RADIUS Client
 
@@ -383,6 +392,9 @@ Add conditions that must be met for the policy to apply:
 >
 > For higher security, ensure strong shared secrets and consider network encryption (IPsec) between OPNsense and NPS.
 
+> [!TIP]
+> **Why PAP is OK Here:** Three layers protect the password: (1) HTTPS encrypts browser-to-firewall, (2) RADIUS shared secret encrypts firewall-to-NPS, (3) internal network is trusted. EAP-TLS would require deploying certificates to OPNsense - overkill for admin portal access.
+
 ### E. Configure Constraints
 
 1. Leave defaults or configure as needed:
@@ -407,6 +419,9 @@ Add conditions that must be met for the policy to apply:
 
 1. Right-click `OPNsense Admin Access` > **Move Up**
 2. It should be at or near the top of the list
+
+> [!WARNING]
+> **Order Matters:** NPS evaluates policies top-to-bottom, stopping at first match. If a default deny policy sits above your allow policy, users get denied without your conditions being checked. Always verify policy order after creation.
 
 ### I. Disable Default Policies (Optional)
 
@@ -787,6 +802,9 @@ The NPS server is hosted at HQ (P-WIN-SRV4 on VLAN 20). Branch OPNsense authenti
 - RADIUS traffic from OPNsenseBranch (172.17.5.1) traverses the VPN tunnel to reach NPS (172.16.20.14)
 - If the VPN tunnel is down, Branch OPNsense cannot authenticate via RADIUS
 - Local OPNsense accounts remain as fallback for emergency access
+
+> [!IMPORTANT]
+> **Branch Resilience:** Branch authentication depends on the VPN tunnel to reach NPS at HQ. Tunnel down = authentication down. Options: (1) local fallback accounts (this lab), (2) secondary NPS at branch, (3) accept brief outage. Production should consider option 2.
 
 > [!TIP]
 > For production environments with strict uptime requirements, consider:

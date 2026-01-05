@@ -2,7 +2,7 @@
 title: "Project 13: Certificate Services (PKI)"
 tags: [pki, certificate-authority, ad-cs, windows-server, security, active-directory]
 sites: [hq]
-status: planned
+status: completed
 ---
 
 ## Goal
@@ -11,6 +11,9 @@ Deploy a two-tier Public Key Infrastructure (PKI) for the reginleif.io domain:
 
 - **Offline Root CA (P-WIN-ROOTCA)**: Standalone Root CA that signs the subordinate CA certificate, then remains powered off for security. Long validity (20 years) and infrequent CRL publication (52 weeks).
 - **Enterprise Subordinate CA (P-WIN-SRV3)**: Dedicated online CA integrated with Active Directory that issues certificates to domain members. Supports auto-enrollment via Group Policy.
+
+> [!NOTE]
+> **Why Two-Tier?** Balances security (offline Root CA protects the trust anchor) with simplicity (no intermediate layer). Three-tier adds another CA for additional separation but isn't needed for single-domain environments. One-tier means Root CA compromise = game over.
 
 ---
 
@@ -128,11 +131,11 @@ w32tm /query /status
 
 ```powershell
 # [P-WIN-ROOTCA]
-# Install Certificate Services role
-Install-WindowsFeature AD-Certificate -IncludeManagementTools
+# Install Certification Authority role
+Install-WindowsFeature ADCS-Cert-Authority -IncludeManagementTools
 
 # Verify installation
-Get-WindowsFeature AD-Certificate
+Get-WindowsFeature ADCS-Cert-Authority
 ```
 
 ### C. Configure Windows Firewall
@@ -167,7 +170,7 @@ Get-NetFirewallRule -DisplayName "Allow PKI Setup" | Get-NetFirewallAddressFilte
 After installing the role, configure through Server Manager:
 
 1. Click the **notification flag** > **Configure Active Directory Certificate Services**
-2. **Credentials**: Use local Administrator account (not domain)
+2. **Credentials**: Use local Administrator account
 3. **Role Services**: Check **Certification Authority** only
 4. **Setup Type**: Select **Standalone CA**
 5. **CA Type**: Select **Root CA**
@@ -185,7 +188,23 @@ After installing the role, configure through Server Manager:
 11. Click **Configure**
 
 > [!TIP]
-> The 20-year validity for the Root CA ensures you won't need to renew it frequently. The subordinate CA (10 years) can be renewed once within the Root CA's lifetime.
+> **Root CA Validity - Industry Perspectives:**
+>
+> | Duration | Use Case |
+> |:---------|:---------|
+> | 10-15 years | Conservative/compliance-heavy environments |
+> | 15-20 years | Typical enterprise practice |
+> | 20-25 years | Microsoft & many public Root CAs |
+>
+> **Why long validity is often acceptable for Root CAs:**
+> 1. **Offline/air-gapped** - minimal exposure to compromise
+> 2. **Renewal is painful** - requires reissuing all subordinate CA certs
+> 3. **RSA 4096 + SHA256** - cryptographically sound for 20+ years
+>
+> The subordinate CA (10 years) can be renewed once within the Root CA's lifetime.
+
+> [!NOTE]
+> **Why 20 Years is Acceptable:** Root CAs issue certificates to subordinate CAs, not end entities. With RSA 4096, cryptographic strength remains adequate for decades. The offline nature means minimal exposure to compromise. Shorter validity just creates operational overhead with no real security benefit.
 
 ### B. Configure CRL Settings
 
@@ -195,6 +214,22 @@ Open the CA management console:
 # [P-WIN-ROOTCA]
 certsrv.msc
 ```
+
+> [!TIP]
+> **Understanding CDP and AIA:**
+>
+> | Extension | Purpose | What Clients Do |
+> |:----------|:--------|:----------------|
+> | **CDP** (CRL Distribution Point) | Lists where to download the CRL | Check if certificates have been revoked |
+> | **AIA** (Authority Information Access) | Lists where to download CA certificates | Build the certificate trust chain |
+>
+> **Why multiple locations (LDAP + HTTP)?**
+> - **LDAP:** Fast for domain-joined machines (queries Active Directory directly)
+> - **HTTP:** Works for non-domain devices, DMZ servers, and external clients
+>
+> Certificates embed these URLs, so clients automatically know where to verify revocation status and retrieve issuer certificates.
+>
+> **In simple terms:** CDP answers "where's the revocation list?" while AIA answers "who issued this certificate?" Clients need both to build and validate certificate chains.
 
 **Configure CRL Distribution Points (CDP):**
 
@@ -207,11 +242,28 @@ certsrv.msc
    - Location: `http://pki.reginleif.io/CertEnroll/<CaName><CRLNameSuffix><DeltaCRLAllowed>.crl`
    - Check: **Include in CRLs. Clients use this to find Delta CRL locations.**
    - Check: **Include in the CDP extension of issued certificates**
+
+> [!NOTE]
+> **Understanding CDP Variables and Checkboxes:**
+>
+> | Variable | Expands To |
+> |:---------|:-----------|
+> | `<CaName>` | CA common name (e.g., `REGINLEIF-ROOT-CA`) |
+> | `<CRLNameSuffix>` | Empty for base CRL, `+` for Delta CRL |
+> | `<DeltaCRLAllowed>` | Empty if Delta CRLs disabled |
+>
+> | Checkbox | Purpose |
+> |:---------|:--------|
+> | **Include in CRLs** | Writes this URL into the CRL file itself (for Delta CRL discovery) |
+> | **Include in the CDP extension** | Embeds this URL in every certificate issued by this CA |
+>
+> The first checkbox is for CRL-to-CRL references; the second is for certificate-to-CRL references. Both are needed for clients to find and verify revocation status.
+
 6. Click **OK**
 
 **Configure Authority Information Access (AIA):**
 
-1. Select **Authority Information Access (AIA)** from dropdown
+1. In  **Properties**, select **Authority Information Access (AIA)** from dropdown
 2. Remove all entries except the local file path
 3. Click **Add** to add HTTP AIA:
    - Location: `http://pki.reginleif.io/CertEnroll/<ServerDNSName>_<CaName><CertificateName>.crt`
@@ -231,6 +283,12 @@ certutil -setreg CA\CRLPeriod "Weeks"
 # Setting units to 0 disables Delta CRL; period value is ignored but required
 certutil -setreg CA\CRLDeltaPeriodUnits 0
 certutil -setreg CA\CRLDeltaPeriod "Days"
+
+# NOTE: Why Annual CRL for Root but Weekly for Subordinate?
+# Root CA is offline - it can't publish frequently. Annual CRL is acceptable
+# because the Root only signs subordinate CA certificates (rarely revoked).
+# The Subordinate CA publishes weekly since it issues end-entity certificates
+# that may need frequent revocation.
 
 # Set overlap period (ensures new CRL available before old expires)
 certutil -setreg CA\CRLOverlapUnits 2
@@ -257,8 +315,8 @@ Before configuring the subordinate CA, export the Root CA certificate and CRL:
 # Create export directory
 New-Item -Path "C:\PKIExport" -ItemType Directory -Force
 
-# Export Root CA certificate
-certutil -ca.cert "C:\PKIExport\REGINLEIF-ROOT-CA.cer"
+# Export Root CA certificate (certutil is a legacy cmd tool)
+cmd /c 'certutil -ca.cert C:\PKIExport\REGINLEIF-ROOT-CA.cer'
 
 # Copy CRL to export directory
 Copy-Item "C:\Windows\System32\CertSrv\CertEnroll\*.crl" "C:\PKIExport\"
@@ -266,6 +324,9 @@ Copy-Item "C:\Windows\System32\CertSrv\CertEnroll\*.crl" "C:\PKIExport\"
 # List exported files
 Get-ChildItem "C:\PKIExport\"
 ```
+
+> [!NOTE]
+> `certutil` is a legacy cmd tool. When running in PowerShell, argument parsing can fail with filenames containing hyphens. Wrapping with `cmd /c` ensures proper execution.
 
 **Expected output:**
 
@@ -276,9 +337,34 @@ Mode                 LastWriteTime         Length Name
 -a----         [date]   [time]            573 REGINLEIF-ROOT-CA.crl
 ```
 
-**Transfer files to P-WIN-SRV3:**
+> [!TIP]
+> **Understanding the Exported Files:**
+>
+> | File | Contents | Purpose on Subordinate CA |
+> |:-----|:---------|:--------------------------|
+> | `.cer` | Root CA public certificate | Establishes trust chain - Sub CA needs to know who its parent is |
+> | `.crl` | Certificate Revocation List | Published via HTTP so clients can verify Root CA hasn't revoked the Sub CA |
+>
+> **PKI Fundamentals - What Just Happened:**
+>
+> When we configured the Root CA, it generated a **key pair**:
+> - **Private Key** - Stays on P-WIN-ROOTCA forever, used to sign certificates and CRLs
+> - **Public Key** - Embedded in the `.cer` file, shared with everyone
+>
+> The Root CA then **self-signed** its own certificate (signed with its own private key). This is why it's called a "Root" - there's no higher authority vouching for it. Clients trust it because administrators manually install it as a trusted root.
+>
+> The `.crl` file is a signed list of revoked certificates. Even though it's currently empty (no revocations yet), clients need access to it to verify the Root CA hasn't revoked the Subordinate CA's certificate.
+>
+> These files are the **public artifacts** - the private key never leaves P-WIN-ROOTCA.
 
-Copy the contents of `C:\PKIExport\` to P-WIN-SRV3 using one of these methods:
+> [!WARNING]
+> **Handle With Care:** Exporting the private key (done only for disaster recovery backups) means anyone with that file can impersonate the CA. The `.cer` file exported here contains only the public certificate - safe to distribute. For Root CA private key backups, store offline (USB in a safe) with strong password protection.
+
+**Keep Files Ready for Transfer:**
+
+These exported files will be copied to P-WIN-SRV3 (Subordinate CA) after it's created in Section 6. For now, keep them in `C:\PKIExport\` or copy to a USB drive if you plan to disconnect the Root CA from the network.
+
+Transfer methods (to be used after P-WIN-SRV3 exists):
 - **Network share** (if still connected)
 - **Remote Desktop file copy** (drag and drop)
 - **USB drive** (most secure for offline CA)
@@ -378,11 +464,11 @@ Install AD CS and IIS for CRL/AIA distribution:
 
 ```powershell
 # [P-WIN-SRV3]
-# Install Certificate Services and Web Server roles
-Install-WindowsFeature AD-Certificate, Web-Server -IncludeManagementTools
+# Install Certification Authority and Web Server roles
+Install-WindowsFeature ADCS-Cert-Authority, Web-Server -IncludeManagementTools
 
 # Verify installation
-Get-WindowsFeature AD-Certificate, Web-Server
+Get-WindowsFeature ADCS-Cert-Authority, Web-Server
 ```
 
 **Expected output:**
@@ -390,7 +476,7 @@ Get-WindowsFeature AD-Certificate, Web-Server
 ```
 Display Name                                    Name                       Install State
 ------------                                    ----                       -------------
-[X] Active Directory Certificate Services       AD-Certificate                 Installed
+[X] Certification Authority                     ADCS-Cert-Authority            Installed
 [X] Web Server (IIS)                           Web-Server                     Installed
 ```
 
@@ -440,6 +526,18 @@ RemoteAddress : {172.16.5.0/24, 172.16.10.0/24, 172.16.20.0/24, ...}
 
 ## 8. Configure IIS for CRL Distribution
 
+> [!NOTE]
+> **Why IIS for CRL Distribution?**
+>
+> Clients need to verify that certificates haven't been revoked. They do this by downloading the Certificate Revocation List (CRL) from a URL embedded in each certificate. While Active Directory provides LDAP-based CRL distribution for domain-joined Windows machines, many scenarios require HTTP:
+>
+> - **Non-domain devices** (BYOD laptops, contractors, Linux/Mac systems) can't use LDAP
+> - **DMZ servers** behind restrictive firewalls may only allow HTTP outbound
+> - **External partners** validating your certificates need public HTTP access
+> - **Failover** — if LDAP is unreachable, clients can fall back to HTTP
+>
+> IIS serves as a simple, reliable HTTP endpoint for CRL and CA certificate (AIA) distribution. The `pki.reginleif.io` DNS record points to this server, making revocation checks work universally.
+
 ### A. Create Web Directory
 
 ```powershell
@@ -461,7 +559,30 @@ Set-WebConfigurationProperty -Filter /system.webServer/directoryBrowse `
 Set-WebConfigurationProperty -Filter /system.webServer/security/requestFiltering `
     -Name allowDoubleEscaping -Value True `
     -PSPath "IIS:\Sites\Default Web Site\CertEnroll"
+
+# Add MIME types for certificate and CRL files
+# Some may already exist at server level - errors for duplicates can be ignored
+$mimeTypes = @(
+    @{ext=".cer"; mime="application/x-x509-ca-cert"},
+    @{ext=".crt"; mime="application/x-x509-ca-cert"},
+    @{ext=".crl"; mime="application/pkix-crl"}
+)
+foreach ($type in $mimeTypes) {
+    try {
+        Add-WebConfigurationProperty -PSPath "IIS:\Sites\Default Web Site\CertEnroll" `
+            -Filter "system.webServer/staticContent" `
+            -Name "." `
+            -Value @{fileExtension=$type.ext; mimeType=$type.mime} `
+            -ErrorAction Stop
+        Write-Host "Added MIME type for $($type.ext)" -ForegroundColor Green
+    } catch {
+        Write-Host "MIME type for $($type.ext) already exists (OK)" -ForegroundColor Yellow
+    }
+}
 ```
+
+> [!NOTE]
+> **Why MIME Types?** IIS only serves files with recognized MIME type mappings. Certificate files (`.cer`, `.crt`) and CRL files (`.crl`) aren't always included in the default configuration. Without these mappings, clients receive HTTP 404.3 errors when trying to download PKI files. The script above handles cases where some MIME types already exist at the server level.
 
 ### B. Copy Root CA Files
 
@@ -538,9 +659,13 @@ certutil -viewstore "ldap:///CN=REGINLEIF-ROOT-CA,CN=Certification Authorities,C
    - Common name: `REGINLEIF-SUB-CA`
    - Distinguished name suffix: Auto-populated from AD
 10. **Certificate Request**: Select **Save a certificate request to file**
-    - Path: `C:\PKISetup\REGINLEIF-SUB-CA.req`
+    - The wizard auto-generates the filename (e.g., `C:\P-WIN-SRV3.reginleif.io_REGINLEIF-SUB-CA.req`)
+    - Note the path - you'll need this file for the Root CA signing step
 11. **Database**: Accept defaults
 12. Click **Configure**
+
+> [!NOTE]
+> The request filename is auto-generated from your server FQDN and CA name. The path shown in the wizard is not editable. Just note where the file is saved.
 
 > [!IMPORTANT]
 > The wizard will show a warning that the CA is not operational. This is expected - the subordinate CA needs its certificate signed by the Root CA before it can issue certificates.
@@ -618,19 +743,51 @@ Get-ChildItem "C:\PKIExport\"
 
 Transfer all files from `C:\PKIExport\` back to P-WIN-SRV3.
 
+> [!TIP]
+> **What Just Happened - Certificate Signing Explained:**
+>
+> This section established the **chain of trust** between your Root CA and Subordinate CA:
+>
+> 1. **Certificate Request (.req)**: The Subordinate CA generated a CSR containing its public key and identity information. This is like saying "here's who I am, please vouch for me."
+>
+> 2. **Root CA Signs**: The offline Root CA used its private key to digitally sign the Subordinate CA's certificate. This signature is cryptographic proof that the Root CA trusts the Subordinate CA to issue certificates on its behalf.
+>
+> 3. **Two Export Formats**:
+>    - **P7B (PKCS #7)**: Contains the signed certificate AND the Root CA certificate — the full chain needed for installation
+>    - **CER**: Just the Subordinate CA certificate (useful for verification and distribution)
+>
+> 4. **Fresh CRL**: We published an updated CRL so clients can verify the Root CA hasn't revoked the Subordinate CA's certificate.
+>
+> After installing the signed certificate on P-WIN-SRV3, clients will trust certificates it issues because they can trace the chain: End Certificate → Subordinate CA → Root CA (trusted anchor).
+
 ---
 
 ## 12. Complete Subordinate CA Installation
+
+> [!IMPORTANT]
+> **Before proceeding**, verify that the DNS record from Section 5 exists:
+> ```powershell
+> Resolve-DnsName pki.reginleif.io
+> ```
+> If this fails, the CA service will not start. Create the record on your DC first:
+> ```powershell
+> # [P-WIN-DC1]
+> Add-DnsServerResourceRecordA -ZoneName "reginleif.io" -Name "pki" -IPv4Address "172.16.20.13"
+> ```
 
 ### A. Install Signed Certificate
 
 ```powershell
 # [P-WIN-SRV3]
 # Copy transferred files to PKISetup folder
-# Files: REGINLEIF-SUB-CA.p7b, REGINLEIF-SUB-CA.cer, updated CRL
+# Files: REGINLEIF-SUB-CA.p7b, REGINLEIF-SUB-CA.cer, updated Root CA CRL
 
 # Install the signed subordinate CA certificate
 certutil -installcert "C:\PKISetup\REGINLEIF-SUB-CA.p7b"
+
+# IMPORTANT: Copy Root CA CRL to IIS BEFORE starting the service
+# The CA service validates the certificate chain on startup and needs CRL access
+Copy-Item "C:\PKISetup\REGINLEIF-ROOT-CA.crl" "C:\PKIWeb\CertEnroll\" -Force
 
 # Start the CA service
 Start-Service certsvc
@@ -638,6 +795,9 @@ Start-Service certsvc
 # Verify CA is operational
 certutil -ping
 ```
+
+> [!WARNING]
+> The CA service will fail to start if it cannot verify the certificate chain. The Root CA CRL must be accessible via HTTP (`http://pki.reginleif.io/CertEnroll/REGINLEIF-ROOT-CA.crl`) before starting the service. This is why we copy the CRL to the IIS directory first.
 
 **Expected output:**
 
@@ -649,12 +809,32 @@ CertUtil: -ping command completed successfully.
 
 ### B. Configure CDP and AIA
 
+> [!NOTE]
+> **What Are CDP and AIA?**
+>
+> When a CA issues a certificate, it embeds URLs telling clients where to verify that certificate:
+>
+> | Extension | What It Tells Clients | Why It Matters |
+> |:----------|:---------------------|:---------------|
+> | **CDP** (CRL Distribution Point) | "Download the revocation list from here" | Clients check if the certificate has been revoked |
+> | **AIA** (Authority Information Access) | "Download the issuing CA's certificate from here" | Clients build the trust chain back to the Root CA |
+>
+> **Why configure these now?** These URLs get embedded into every certificate the CA issues. If you change them later, existing certificates still have the old URLs. Getting this right before issuing certificates avoids painful re-issuance later.
+>
+> **The three locations configured:**
+> - **Local path**: Where the CA writes the files on disk
+> - **LDAP**: Active Directory storage (fast for domain-joined Windows machines)
+> - **HTTP**: Web server (works for everyone - Linux, Mac, non-domain devices, external partners)
+
 Open the CA management console:
 
 ```powershell
 # [P-WIN-SRV3]
 certsrv.msc
 ```
+
+> [!TIP]
+> The Subordinate CA uses both **LDAP** (for domain members) and **HTTP** (for non-domain/external clients) distribution points. This ensures all clients can verify certificate revocation regardless of their domain membership status.
 
 **Configure CRL Distribution Points (CDP):**
 

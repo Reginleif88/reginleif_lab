@@ -2,7 +2,7 @@
 title: "Project 17: IPsec Site-to-Site VPN with Certificate Authentication"
 tags: [ipsec, vpn, pki, certificate, opnsense, ikev2, site-to-site]
 sites: [hq, branch]
-status: planned
+status: completed
 ---
 
 ## Goal
@@ -52,6 +52,9 @@ IPsec negotiates two types of Security Associations (SAs):
 | Compromised PSK affects all tunnels | Compromised cert affects one device |
 | No identity verification | CA validates device identity |
 | No revocation mechanism | CRL/OCSP for immediate revocation |
+
+> [!TIP]
+> **Why Certificates?** PSK is simpler but the secret is stored in config files on both ends. Certificates provide identity verification (you know WHO you're connecting to), key rotation without config changes, and integration with your PKI. Enterprise standard for good reason.
 
 ---
 
@@ -222,6 +225,9 @@ certutil -ca.cert C:\Certs\REGINLEIF-SUB-CA.cer
   - `ipsec-hq.pfx` (HQ only)
   - `ipsec-branch.pfx` (Branch only)
 
+> [!NOTE]
+> **Why Export is Required:** OPNsense isn't domain-joined - it can't use Windows certificate store or auto-enrollment. The PKCS#12 file bundles certificate + private key in a portable format. OPNsense imports this to prove its identity during IKE negotiation.
+
 ---
 
 ## 2. OPNsenseHQ Configuration
@@ -312,6 +318,12 @@ certutil -ca.cert C:\Certs\REGINLEIF-SUB-CA.cer
 | Dead Peer Detection | Enabled |
 | DPD delay | `60` seconds |
 | DPD timeout | `180` seconds |
+
+> [!TIP]
+> **Crypto Choices:** AES-GCM-256 provides authenticated encryption (confidentiality + integrity in one). SHA512 for PRF (key derivation). ECP-521 (elliptic curve) offers equivalent security to RSA-15360 at fraction of the computational cost. Modern, strong, efficient.
+
+> [!NOTE]
+> **Why DPD Matters:** Without DPD, if the remote firewall crashes, your end thinks the tunnel is still up. Traffic gets black-holed silently. DPD sends periodic probes - if no response, the tunnel is torn down and rebuilt, restoring connectivity automatically.
 
 7. **Click Save**
 
@@ -446,6 +458,9 @@ Before starting migration, verify:
 ### B. Parallel Testing
 
 Run both VPNs simultaneously to validate IPsec without disrupting production traffic.
+
+> [!TIP]
+> **Change Management:** Running both WireGuard and IPsec simultaneously lets you validate the new tunnel without risking production traffic. If IPsec has issues, WireGuard still works. This "validate before cutover" pattern applies to any infrastructure migration.
 
 1. **Apply IPsec configuration** on both OPNsense firewalls
 2. **Create Phase 2 for test subnet only** (e.g., VLAN 99 Management)

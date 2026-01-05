@@ -77,6 +77,9 @@ Each VLAN follows a consistent scheme:
 > - VLAN 5 = 172.16.**5**.0/24 (HQ) or 172.17.**5**.0/24 (Branch)
 > - VLAN 10 = 172.16.**10**.0/24 (HQ) or 172.17.**10**.0/24 (Branch)
 
+> [!TIP]
+> **Why These Numbers?** VLAN IDs match the third octet (VLAN 5 = 172.16.**5**.0) for mental mapping. VLAN 1 is avoided - it's the factory default "native" VLAN and a security risk. VLAN 99 is high but within standard range, signaling "special purpose."
+
 ### Design Decisions
 
 | Decision | Choice | Rationale |
@@ -165,6 +168,9 @@ Repeat using `hn1` as the parent interface:
 
 4. Click **Save** and **Apply Changes** after each interface
 
+> [!NOTE]
+> **Router-on-a-Stick:** All VLAN gateways (.1 addresses) live on OPNsense because it's doing inter-VLAN routing. Each VLAN interface is a virtual router. Traffic between VLANs must cross through OPNsense - that's where your firewall rules enforce segmentation.
+
 **On OPNsenseBranch:**
 
 Configure with 172.17.x.1/24 addresses.
@@ -217,6 +223,9 @@ The original LAN interface (vtnet1 on HQ, hn1 on Branch) now serves as a trunk p
 
 > [!NOTE]
 > The physical LAN interface will remain UP and active as a trunk port carrying all VLAN traffic. Removing the IP address (previously 172.16.0.1 at HQ, 172.17.0.1 at Branch) only removes the old flat network gateway that is no longer used.
+
+> [!TIP]
+> **What's Happening:** You're converting the physical LAN port from a "Layer 3 interface with an IP" to a "Layer 2 trunk port." It still carries traffic, but now as VLAN-tagged frames. The old IP disappears - that's why WireGuard must be updated first.
 
 ### D. Update Firewall Alias
 
@@ -424,6 +433,9 @@ Set-DnsClientServerAddress -InterfaceAlias "Ethernet" -ServerAddresses 172.16.5.
 > - Faster local resolution (no cross-site latency for local queries)
 > - Continued operation if the VPN tunnel is temporarily down
 > - Each DC remains authoritative for its local zone data
+
+> [!TIP]
+> **Why "Self First"?** Each DC querying itself first means 0ms latency for local zones instead of cross-site WAN latency. It also provides resilience - if the VPN tunnel drops, each site's DNS still works locally for its own subnet.
 
 3. **Update DNS Records:**
 
@@ -1127,6 +1139,9 @@ VLAN 10 (Clients)          OPNsense (Relay)        VLAN 5 (Infrastructure)
 │              │   OFFER   │    OFFER     │  OFFER │              │
 └──────────────┘           └──────────────┘        └──────────────┘
 ```
+
+> [!TIP]
+> **Why Relay is Needed:** DHCP DISCOVER is a broadcast (destination 255.255.255.255). Broadcasts stay on their VLAN - they never cross the router. The relay agent converts the broadcast to a unicast packet destined for the DHCP server on VLAN 5.
 
 ### A. Configure DHCP Relay on HQ OPNsense
 

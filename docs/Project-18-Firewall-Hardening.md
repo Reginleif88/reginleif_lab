@@ -2,7 +2,7 @@
 title: "Project 18: OPNsense Firewall Hardening"
 tags: [firewall, opnsense, security, ports, protocols, hardening, zero-trust, ingress-filtering]
 sites: [hq, branch]
-status: planned
+status: completed
 ---
 
 ## Goal
@@ -43,6 +43,9 @@ The permissive rules from Project 11 were intentional - they simplified initial 
 ```
 
 **The rule belongs on CLIENTS (where traffic enters), NOT on INFRA (the destination).**
+
+> [!WARNING]
+> **Common Mistake:** OPNsense rules are placed on the SOURCE interface, not destination. "Allow DNS to DC" goes on the CLIENTS interface (where traffic originates), not INFRA. This is opposite to how many people expect firewalls to work.
 
 | Traffic Flow | Enters Via | Rule Location |
 |:-------------|:-----------|:--------------|
@@ -132,7 +135,7 @@ Navigate to **Firewall > Aliases** and create:
 | SVC_GlobalCatalog | Port(s) | 3268, 3269 | Global Catalog (plain and SSL) |
 | SVC_SMB | Port(s) | 445 | SMB (SYSVOL, NETLOGON, shares) |
 | SVC_RPC | Port(s) | 135 | RPC Endpoint Mapper |
-| SVC_RPC_Dynamic | Port(s) | 49152:65535 | RPC Dynamic Ports |
+| SVC_RPC_Dynamic | Port(s) | 49152:65535 | RPC Dynamic Ports (see note below) |
 | SVC_NTP | Port(s) | 123 | Network Time Protocol |
 | SVC_ADWS | Port(s) | 9389 | AD Web Services (PowerShell) |
 | SVC_DHCP_Server | Port(s) | 67 | DHCP server port |
@@ -146,6 +149,8 @@ Navigate to **Firewall > Aliases** and create:
 | SVC_SSH | Port(s) | 22 | SSH |
 | SVC_RDP | Port(s) | 3389 | Remote Desktop |
 | SVC_WinRM | Port(s) | 5985, 5986 | WinRM HTTP/HTTPS |
+
+> **Why Such a Wide RPC Port Range (49152-65535)?** Windows RPC applications register ports dynamically - there's no static port for all RPC services. The RPC Endpoint Mapper (port 135) tells clients which dynamic port to use. Production networks often add egress filtering or deploy RPC over HTTPS to constrain this. For labs, the range is acceptable.
 
 > **Why NTP (port 123) is critical for AD:** Kerberos authentication requires all computers to be within 5 minutes of each other (time skew tolerance). If NTP traffic is blocked, clocks drift apart, and authentication fails with cryptic "access denied" errors. Domain members sync time from DCs, and DCs sync from OPNsense (configured in Project 8).
 
@@ -295,6 +300,9 @@ This is the key architectural improvement. Instead of duplicating AD authenticat
 > [!NOTE]
 > We don't include INFRA in this group because DCs don't need to authenticate to themselves. WireGuard is handled separately in Phase 6.
 
+> [!TIP]
+> **Maintenance Scaling:** With interface groups, adding a new VLAN that needs AD access means adding it to the group ONCE. Without groups, you'd create rules on every interface. Groups turn O(n×m) rule management into O(n+m).
+
 ### B. Add Rules to Interface Group
 
 Navigate to **Firewall > Rules > IG_UserVLANs** (the group appears as an interface)
@@ -320,6 +328,9 @@ Navigate to **Firewall > Rules > IG_UserVLANs** (the group appears as an interfa
 | Destination | DCs_All |
 | Destination port | SVC_DNS |
 | Description | DNS zone transfers and large queries |
+
+> [!NOTE]
+> **Why Both UDP and TCP for DNS?** Standard DNS queries use UDP. But zone transfers, DNSSEC responses, and large queries use TCP. Many firewalls only allow UDP, silently breaking zone transfers and causing intermittent resolution failures.
 
 **Rule 3 - Kerberos (UDP):**
 
@@ -617,6 +628,9 @@ Navigate to **Firewall > Rules > SERVERS**
 >
 > If servers need Windows Updates, configure WSUS on a DC or create a specific alias for Microsoft Update endpoints.
 
+> [!TIP]
+> **Server vs Workstation Model:** Workstations need internet access (users browse, download). Servers are managed assets that shouldn't initiate outbound connections - they respond to requests. Blocking server egress catches compromised servers calling home.
+
 ### B. Test Phase 3
 
 **From a member server (e.g., P-WIN-SRV2):**
@@ -821,6 +835,8 @@ Navigate to **Firewall > Rules > INFRA**
 | Description | DNS forwarding to OPNsense (large queries) |
 
 > [!IMPORTANT]
+> **#1 DNS Failure in Firewall Hardening:** You allow clients TO the DC (inbound). But if DCs can't forward external queries TO the gateway (outbound), internet DNS breaks. Both directions must be explicitly permitted. Check this first when DNS stops working.
+>
 > **Rules 6-7 are critical!** Without them, your DC can receive DNS queries from clients but cannot forward them to OPNsense to resolve external names like `google.com`. The Interface Group rules only allow traffic TO the DCs, not FROM them.
 
 > [!NOTE]

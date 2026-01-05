@@ -2,7 +2,7 @@
 title: "Project 15: Windows Deployment Services + MDT"
 tags: [wds, mdt, deployment, pxe, imaging, windows-adk, lite-touch]
 sites: [hq]
-status: planned
+status: completed
 ---
 
 ## Goal
@@ -14,6 +14,16 @@ Implement a **lite-touch deployment (LTD)** solution using Windows Deployment Se
 - **Windows ADK**: Provides tools for customizing Windows images and creating boot media
 
 This enables consistent, repeatable deployments of Windows 10, Windows 11, and Windows Server 2022 with minimal manual intervention.
+
+> [!NOTE]
+> **Deployment Spectrum:**
+> - **Manual:** Click through every screen - slow, error-prone
+> - **Lite-Touch (this lab):** Scripts run automatically, user picks task sequence + computer name
+> - **Zero-Touch:** Fully automated via database lookup, no prompts
+> - **SCCM/Intune:** Full lifecycle management - expensive, complex
+
+> [!TIP]
+> **Why Both WDS and MDT?** WDS handles network boot infrastructure (PXE, TFTP). MDT handles deployment logic (task sequences, driver injection, application install). WDS gets machines to boot; MDT tells them what to install. They're complementary, not alternatives.
 
 ---
 
@@ -95,6 +105,9 @@ Download the Windows ADK for Windows 11, version 22H2 (or latest):
 
 > [!IMPORTANT]
 > You need both the ADK and the WinPE add-on. The WinPE add-on is required to create boot images.
+
+> [!TIP]
+> **Version Compatibility:** Windows 11 ADK can deploy Windows 10 and Server 2022 (backward compatible). Using the latest ADK gives you better tools, security patches, and driver support. No need to match ADK version to target OS.
 
 ### Install ADK
 
@@ -317,6 +330,9 @@ Same process:
 > [!NOTE]
 > Windows Server media includes multiple editions (Standard, Datacenter, with/without Desktop Experience). All will be imported; you'll select the specific edition when creating task sequences.
 
+> [!TIP]
+> **Two Image Types:** Boot image (WinPE, ~400MB) is the minimal OS that runs the deployment wizard. Install image (OS WIM, ~4-6GB) is the actual Windows. During deployment: boot image loads via TFTP, then downloads and applies the install image.
+
 ### PowerShell Import
 
 ```powershell
@@ -401,6 +417,9 @@ Create selection profiles to target specific drivers to specific task sequences:
 2. Name: `Windows Server 2022 Drivers`
 3. Select only `Out-of-Box Drivers\Windows Server 2022`
 4. Repeat for Windows 10 and Windows 11
+
+> [!TIP]
+> **Why Profiles?** Injecting ALL drivers makes deployment slow and can cause conflicts. Profiles scope drivers by OS version and hardware model. VMs get VirtIO drivers only; physical machines get drivers filtered by manufacturer (Dell, HP, etc.).
 
 ---
 
@@ -519,6 +538,12 @@ SLShareDynamicLogging=\\P-WIN-SRV4\Logs$\%ComputerName%
 > [!IMPORTANT]
 > Create a dedicated service account (`svc_mdt_domainjoin`) with permissions to join computers to the specified OU. Don't use a privileged admin account.
 
+> [!WARNING]
+> **Lab vs Production:** Passwords in CustomSettings.ini are visible to anyone who can read the deployment share. Acceptable for isolated labs; for production use MDT database with encrypted credentials, or LAPS for post-deployment password rotation.
+
+> [!NOTE]
+> **Principle of Least Privilege:** Two accounts serve different purposes: `svc_mdt_domainjoin` has "Add computers to domain" permission. `svc_mdt_deploy` only reads the deployment share. If deploy account is compromised, attacker can't join rogue machines to your domain.
+
 ### Create Domain Join Service Account
 
 > [!NOTE]
@@ -599,6 +624,9 @@ After configuring CustomSettings.ini and Bootstrap.ini, regenerate the boot imag
 1. Right-click deployment share > **Update Deployment Share**
 2. Select **Completely regenerate the boot images**
 3. Wait for process to complete (creates `LiteTouchPE_x64.wim`)
+
+> [!NOTE]
+> **Why Regenerate?** CustomSettings.ini changes are embedded in the boot image. When you modify settings (timezone, prompts, credentials), regenerate the boot image so the next PXE boot gets the new configuration. The WinPE shell itself doesn't change, just the embedded config.
 
 ### Add Boot Image to WDS
 

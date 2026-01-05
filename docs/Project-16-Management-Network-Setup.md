@@ -2,7 +2,7 @@
 title: "Project 16: Management Network Setup"
 tags: [vpn, management, bastion, monitoring]
 sites: [hq]
-status: planned
+status: completed
 ---
 
 ## Goal
@@ -219,6 +219,9 @@ This is the key security change - restricting Road Warrior access to Management 
 
 > **Why restrict VPN access?** In enterprise security, this follows the **principle of least privilege** - users (even admins) should only have access to what they need. By limiting VPN to Management VLAN only, a compromised VPN credential cannot directly access Domain Controllers, application servers, or client workstations. The attacker would need to also compromise Royal Server to move laterally.
 
+> [!NOTE]
+> **Defense in Depth:** Full VPN access means a compromised admin laptop can reach everything. Restricting VPN to Management VLAN only adds a layer - attackers must also compromise the bastion host to reach other networks. Two barriers instead of one.
+
 ### A. Update WireGuard Client Configuration
 
 On the **Admin PC**, edit the WireGuard configuration file (`reginleif-lab.conf`):
@@ -281,6 +284,9 @@ Update the Royal Server connection in Royal TS:
 3. Change **Computer Name** to `172.16.99.11` (or `p-win-srv1.reginleif.io`)
 4. **Port** remains `54899`
 5. Right-click > **Test** - Should show green/success
+
+> [!TIP]
+> **Why Port 54899?** Royal Server uses this custom port for its secure gateway tunneling, not standard RDP (3389). All RDP/SSH connections tunnel through this single port, simplifying firewall rules while maintaining protocol flexibility.
 
 ---
 

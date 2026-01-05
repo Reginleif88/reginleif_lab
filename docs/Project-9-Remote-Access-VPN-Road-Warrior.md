@@ -65,6 +65,12 @@ Endpoint = 192.168.1.240:51820
 PersistentKeepalive = 25
 ```
 
+> [!NOTE]
+> **Security Model:** AllowedIPs does double duty - it's both a routing table ("send traffic for these IPs through tunnel") AND an ACL ("only accept packets claiming these source IPs"). Including `10.200.0.0/24` lets you reach other road warriors if needed.
+
+> [!TIP]
+> **Why 25 seconds?** This is the sweet spot - short enough to keep NAT mappings alive (most routers timeout at 30-60s), long enough to avoid excessive overhead. Set to 0 only for always-on connections where keepalives aren't needed.
+
 ---
 
 ## 3. Configuration: OPNsenseHQ (The Server)
@@ -103,6 +109,9 @@ Source: Trusted_Lab_Networks → Destination: Trusted_Lab_Networks
 > * **Destination:** `172.16.0.11/32` (Royal Server only)
 > * **Port:** 54899
 
+> [!NOTE]
+> **The Tradeoff:** Permissive rules (full network access) are great for learning - you discover what traffic flows exist. Strict rules (port 54899 only) improve security but mean the road warrior can't access DNS, file shares, or other services. Start permissive, tighten after you understand the traffic patterns.
+
 ---
 
 ## 5. Windows Host Firewall (P-WIN-SRV1)
@@ -124,6 +133,9 @@ New-NetFirewallRule -DisplayName "Allow Lab Subnets - UDP" -Direction Inbound `
     -LocalPort Any -Protocol UDP -Action Allow `
     -RemoteAddress 172.16.0.0/24,172.17.0.0/24,10.200.0.0/24
 ```
+
+> [!TIP]
+> **Why both TCP and UDP?** RDP uses TCP, but DNS uses both (UDP for queries, TCP for large responses/zone transfers). Without both rules, some protocols fail silently - a common troubleshooting headache.
 
 **Verify connectivity from your VPN client:**
 
